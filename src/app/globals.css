@@ -1,0 +1,194 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Base limpia estilo ChatGPT */
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --surface-2: #f0f0f0;
+  --ink: #0d0d0d;
+  --muted: #6e6e80;
+  --line: #e5e5e5;
+  --line-strong: #d1d1d6;
+
+  /* Acentos JR (poco uso) */
+  --jr-blue: #2563eb;
+  --jr-blue-soft: #eff6ff;
+  --jr-red: #dc2626;
+  --jr-red-soft: #fef2f2;
+
+  --ok: #16a34a;
+  --ok-soft: #f0fdf4;
+  --warn: #ca8a04;
+  --warn-soft: #fefce8;
+  --danger: var(--jr-red);
+
+  /* Aliases usados en el código existente */
+  --court: var(--ink);
+  --court-deep: #171717;
+  --lime: #ffffff;
+  --sand: var(--bg);
+  --sand-2: var(--surface-2);
+  --background: var(--bg);
+  --foreground: var(--ink);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+html[data-scroll-behavior="smooth"] {
+  scroll-behavior: smooth;
+}
+
+body {
+  color: var(--foreground);
+  background: var(--bg);
+  min-height: 100vh;
+}
+
+/* Fondo suave solo vista pública */
+.app-public {
+  background-color: #f4f6f9;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 0% -10%, rgba(37, 99, 235, 0.08), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgba(220, 38, 38, 0.05), transparent 50%),
+    radial-gradient(ellipse 50% 30% at 50% 100%, rgba(37, 99, 235, 0.04), transparent 55%),
+    linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+  background-size:
+    auto,
+    auto,
+    auto,
+    28px 28px,
+    28px 28px;
+  background-attachment: fixed;
+}
+
+::selection {
+  background: var(--jr-blue-soft);
+  color: var(--jr-blue);
+}
+
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-[var(--line)] shadow-sm;
+    background-color: color-mix(in srgb, var(--surface) 90%, transparent);
+    backdrop-filter: blur(2px);
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium
+      transition duration-150 ease-out
+      focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--jr-blue)]
+      disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none;
+  }
+
+  .btn-primary {
+    @apply btn bg-[var(--ink)] text-white shadow-sm
+      hover:-translate-y-0.5 hover:bg-[var(--jr-blue)] hover:shadow-md
+      active:translate-y-0 active:bg-[var(--court-deep)] active:shadow-sm;
+  }
+
+  .btn-secondary {
+    @apply btn border border-[var(--line)] bg-white text-[var(--ink)] shadow-sm
+      hover:-translate-y-0.5 hover:border-[var(--jr-blue)] hover:bg-[var(--jr-blue-soft)] hover:text-[var(--jr-blue)] hover:shadow-md
+      active:translate-y-0 active:bg-[var(--surface-2)] active:shadow-sm;
+  }
+
+  .btn-danger {
+    @apply btn bg-[var(--jr-red)] text-white shadow-sm
+      hover:-translate-y-0.5 hover:bg-red-700 hover:shadow-md
+      active:translate-y-0 active:bg-red-800 active:shadow-sm;
+  }
+
+  .link {
+    @apply font-medium text-[var(--jr-blue)] transition duration-150
+      hover:text-[var(--ink)] hover:underline underline-offset-2
+      active:text-[var(--court-deep)];
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-[var(--line)] bg-white px-3 py-2.5 text-sm text-[var(--ink)]
+      placeholder:text-[var(--muted)] transition duration-150
+      hover:border-[var(--line-strong)]
+      focus:border-[var(--jr-blue)] focus:outline-none;
+  }
+
+  select.input {
+    @apply cursor-pointer;
+  }
+
+  select.input:hover {
+    background-color: color-mix(in srgb, var(--jr-blue-soft) 40%, white);
+  }
+
+  .input:focus {
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-medium tracking-wide text-[var(--muted)];
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
+  }
+
+  .live-dot {
+    @apply inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--ok)];
+    animation: live-pulse 1.4s ease-in-out infinite;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-md border border-[var(--line)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--muted)];
+  }
+
+  .chip-blue {
+    @apply border-transparent bg-[var(--jr-blue-soft)] text-[var(--jr-blue)];
+  }
+
+  .chip-red {
+    @apply border-transparent bg-[var(--jr-red-soft)] text-[var(--jr-red)];
+  }
+
+  .eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-[var(--jr-blue)];
+  }
+
+  .hero {
+    background:
+      radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.14), transparent 45%),
+      radial-gradient(circle at 0% 100%, rgba(220, 38, 38, 0.08), transparent 40%),
+      var(--surface);
+  }
+
+  .rank {
+    @apply inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-2)] text-xs font-bold text-[var(--muted)];
+  }
+
+  .rank-1 {
+    @apply bg-amber-100 text-amber-700;
+  }
+
+  .rank-2 {
+    @apply bg-slate-200 text-slate-700;
+  }
+
+  .rank-3 {
+    @apply bg-orange-100 text-orange-700;
+  }
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}

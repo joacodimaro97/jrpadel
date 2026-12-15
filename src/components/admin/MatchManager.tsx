@@ -1,0 +1,1132 @@
+"use client";
+
+import { useEffect, useMemo, useState, useTransition } from "react";
+import {
+  createMatchAction,
+  deleteMatchAction,
+  setMatchLiveAction,
+  updateMatchAction,
+} from "@/lib/actions/matches";
+import { findScheduleConflicts } from "@/lib/conflicts";
+import {
+  BRANCHES,
+  BRACKET_STAGE_LABELS,
+  CATEGORIES,
+  CROSS_RULES,
+  availableBracketStages,
+  getMatchStatus,
+  pairingLabel,
+  type BracketStage,
+  type CrossRule,
+  type Match,
+  type Team,
+  type TeamPair,
+  type TournamentConfig,
+  type Zone,
+  type ZonePairing,
+} from "@/lib/types";
+import { findPair, formatPairNames } from "@/lib/pairs";
+import { notifyAction } from "@/lib/toast";
+import {
+  formatDate,
+  formatMatchOption,
+  formatShortDateTime,
+  formatTime,
+} from "@/lib/time";
+
+function matchWinnerId(m: Match | undefined): string | null {
+  if (!m) return null;
+  if (m.winner_id) return m.winner_id;
+  if (m.is_bye && m.team1_id) return m.team1_id;
+  if (m.games_team1 != null && m.games_team2 != null) {
+    if (m.games_team1 > m.games_team2) return m.team1_id;
+    if (m.games_team2 > m.games_team1) return m.team2_id;
+  }
+  return null;
+}
+
+function matchLoserId(m: Match | undefined): string | null {
+  if (!m) return null;
+  const winner = matchWinnerId(m);
+  if (!winner) return null;
+  if (m.is_bye) return null;
+  if (winner === m.team1_id) return m.team2_id;
+  if (winner === m.team2_id) return m.team1_id;
+  return null;
+}
+
+function pickFromCross(
+  rule: CrossRule,
+  source: Match | undefined
+): string | null {
+  return rule === "ganadores" ? matchWinnerId(source) : matchLoserId(source);
+}
+
+function teamLabel(teams: Team[], id: string | null): string {
+  if (!id) return "pendiente de resultado";
+  const t = teams.find((x) => x.id === id);
+  return t ? `#${t.seed} ${t.name}` : "equipo";
+}
+
+function todayISO() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function sortBySchedule(a: Match, b: Match) {
+  const byDate = a.match_date.localeCompare(b.match_date);
+  if (byDate !== 0) return byDate;
+  return a.start_time.localeCompare(b.start_time);
+}
+
+function groupByDate(list: Match[], newestFirst = false) {
+  const map = new Map<string, Match[]>();
+  for (const m of list) {
+    const bucket = map.get(m.match_date) ?? [];
+    bucket.push(m);
+    map.set(m.match_date, bucket);
+  }
+  return [...map.entries()].sort(([a], [b]) =>
+    newestFirst ? b.localeCompare(a) : a.localeCompare(b)
+  );
+}
+
+const emptyForm = {
+  match_date: "",
+  start_time: "18:00",
+  duration_minutes: "40",
+  category: "8VA",
+  branch: "Caballeros",
+  phase: "zona" as "zona" | "llave",
+  bracket_stage: "" as "" | BracketStage,
+  is_bye: false,
+  team1_id: "",
+  team2_id: "",
+  zone_id: "",
+  label: "",
+  source_match_a_id: "",
+  source_match_b_id: "",
+  cross_rule: "",
+  notes: "",
+};
+
+export function MatchManager({
+  matches,
+  teams,
+  zones,
+  tournament,
+  pairs = [],
+}: {
+  matches: Match[];
+  teams: Team[];
+  zones: Zone[];
+  tournament: TournamentConfig;
+  pairs?: TeamPair[];
+}) {
+  const [editing, setEditing] = useState<Match | null>(null);
+  const [form, setForm] = useState(emptyForm);
+  const [formOpen, setFormOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const today = todayISO();
+
+  const selectedZone = useMemo(
+    () => zones.find((z) => z.id === form.zone_id) ?? null,
+    [zones, form.zone_id]
+  );
+
+  const teamsInZone = useMemo(() => {
+    const list = form.zone_id
+      ? teams.filter((t) => t.zone_id === form.zone_id)
+      : teams;
+    return [...list].sort((a, b) => a.seed - b.seed || a.name.localeCompare(b.name));
+  }, [teams, form.zone_id]);
+
+  const pairingLegend = useMemo(() => {
+    if (!selectedZone?.pairings?.length) return null;
+
+    const bySeed = (seed: number) =>
+      teamsInZone.find((t) => t.seed === seed) ?? null;
+    const nameOf = (seed: number) => {
+      const team = bySeed(seed);
+      return team ? `#${seed} ${team.name}` : `#${seed} (sin equipo)`;
+    };
+
+    const playingSeeds = new Set<number>();
+    const rows = selectedZone.pairings.map((p) => {
+      playingSeeds.add(p.seed_a);
+      playingSeeds.add(p.seed_b);
+      return {
+        key: `${p.seed_a}-${p.seed_b}`,
+        label: pairingLabel(p),
+        teamA: nameOf(p.seed_a),
+        teamB: nameOf(p.seed_b),
+        missing: !bySeed(p.seed_a) || !bySeed(p.seed_b),
+      };
+    });
+
+    const resting = teamsInZone.filter((t) => !playingSeeds.has(t.seed));
+    const missingSlots = Array.from(
+      { length: selectedZone.slot_count },
+      (_, i) => i + 1
+    ).filter(
+      (seed) => !playingSeeds.has(seed) && !teamsInZone.some((t) => t.seed === seed)
+    );
+
+    return { rows, resting, missingSlots };
+  }, [selectedZone, teamsInZone]);
+
+  function applyPairing(pairing: ZonePairing) {
+    if (!form.zone_id) return;
+    const t1 = teamsInZone.find((t) => t.seed === pairing.seed_a);
+    const t2 = teamsInZone.find((t) => t.seed === pairing.seed_b);
+    setForm((prev) => ({
+      ...prev,
+      team1_id: t1?.id ?? "",
+      team2_id: t2?.id ?? "",
+      label: pairingLabel(pairing),
+    }));
+  }
+
+  const previewConflicts = useMemo(() => {
+    if (!form.match_date || !form.start_time) return [];
+    return findScheduleConflicts(
+      {
+        id: editing?.id ?? "new",
+        match_date: form.match_date,
+        start_time: form.start_time,
+        duration_minutes: Number(form.duration_minutes) || 40,
+        team1_id: form.team1_id || null,
+        team2_id: form.team2_id || null,
+      },
+      matches
+    );
+  }, [form, matches, editing]);
+
+  function setZone(zoneId: string) {
+    const allowed = zoneId
+      ? new Set(teams.filter((t) => t.zone_id === zoneId).map((t) => t.id))
+      : null;
+    setForm((prev) => ({
+      ...prev,
+      zone_id: zoneId,
+      team1_id:
+        allowed && prev.team1_id && !allowed.has(prev.team1_id)
+          ? ""
+          : prev.team1_id,
+      team2_id:
+        allowed && prev.team2_id && !allowed.has(prev.team2_id)
+          ? ""
+          : prev.team2_id,
+    }));
+  }
+
+  const bracketOptions = availableBracketStages(tournament.bracket_start);
+
+  /** Partidos fuente filtrados por categoría, rama y (en zona) zona */
+  const sourceMatchOptions = useMemo(() => {
+    return matches.filter((m) => {
+      if (editing?.id && m.id === editing.id) return false;
+      if (m.category !== form.category) return false;
+      if (m.branch !== form.branch) return false;
+      if (form.phase === "zona") {
+        if (m.phase === "llave") return false;
+        if (form.zone_id && m.zone_id !== form.zone_id) return false;
+      }
+      return true;
+    });
+  }, [
+    matches,
+    editing?.id,
+    form.category,
+    form.branch,
+    form.phase,
+    form.zone_id,
+  ]);
+
+  // Si cambian filtros, limpiar fuentes que ya no aplican
+  useEffect(() => {
+    const ids = new Set(sourceMatchOptions.map((m) => m.id));
+    setForm((prev) => {
+      const aOk = !prev.source_match_a_id || ids.has(prev.source_match_a_id);
+      const bOk = !prev.source_match_b_id || ids.has(prev.source_match_b_id);
+      if (aOk && bOk) return prev;
+      return {
+        ...prev,
+        source_match_a_id: aOk ? prev.source_match_a_id : "",
+        source_match_b_id: bOk ? prev.source_match_b_id : "",
+      };
+    });
+  }, [sourceMatchOptions]);
+
+  const crossPreview = useMemo(() => {
+    if (
+      !form.cross_rule ||
+      !form.source_match_a_id ||
+      !form.source_match_b_id
+    ) {
+      return null;
+    }
+    const rule = form.cross_rule as CrossRule;
+    const a = matches.find((m) => m.id === form.source_match_a_id);
+    const b = matches.find((m) => m.id === form.source_match_b_id);
+    const t1 = pickFromCross(rule, a);
+    const t2 = pickFromCross(rule, b);
+    return {
+      rule,
+      team1_id: t1,
+      team2_id: t2,
+      label1: teamLabel(teams, t1),
+      label2: teamLabel(teams, t2),
+      ready: Boolean(t1 && t2),
+      waiting: !t1 || !t2,
+    };
+  }, [
+    form.cross_rule,
+    form.source_match_a_id,
+    form.source_match_b_id,
+    matches,
+    teams,
+  ]);
+
+  // Autocompletar equipos al elegir fuentes con resultado
+  useEffect(() => {
+    if (!crossPreview) return;
+    setForm((prev) => {
+      const next1 = crossPreview.team1_id ?? "";
+      const next2 = crossPreview.team2_id ?? "";
+      if (prev.team1_id === next1 && prev.team2_id === next2) return prev;
+      return {
+        ...prev,
+        team1_id: next1,
+        team2_id: next2,
+        is_bye: Boolean(next1) !== Boolean(next2) && prev.phase === "llave",
+      };
+    });
+  }, [crossPreview]);
+
+  function loadEdit(m: Match) {
+    setEditing(m);
+    setForm({
+      match_date: m.match_date,
+      start_time: formatTime(m.start_time),
+      duration_minutes: String(m.duration_minutes),
+      category: m.category,
+      branch: m.branch,
+      phase: m.phase ?? "zona",
+      bracket_stage: m.bracket_stage ?? "",
+      is_bye: Boolean(m.is_bye),
+      team1_id: m.team1_id ?? "",
+      team2_id: m.team2_id ?? "",
+      zone_id: m.zone_id ?? "",
+      label: m.label ?? "",
+      source_match_a_id: m.source_match_a_id ?? "",
+      source_match_b_id: m.source_match_b_id ?? "",
+      cross_rule: m.cross_rule ?? "",
+      notes: m.notes ?? "",
+    });
+    setFormOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function reset() {
+    setEditing(null);
+    setForm(emptyForm);
+    setFormOpen(false);
+  }
+
+  function openNewForm() {
+    setEditing(null);
+    setForm(emptyForm);
+    setFormOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function onSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    startTransition(async () => {
+      const res = editing
+        ? await updateMatchAction(fd)
+        : await createMatchAction(fd);
+      const ok = notifyAction(
+        res,
+        editing ? "Partido actualizado" : "Partido creado"
+      );
+      if (ok) reset();
+    });
+  }
+
+  const { live, upcoming, finished } = useMemo(() => {
+    const liveList: Match[] = [];
+    const upcomingList: Match[] = [];
+    const finishedList: Match[] = [];
+
+    for (const m of matches) {
+      const status = getMatchStatus(m);
+      if (status === "en_juego") {
+        liveList.push(m);
+        continue;
+      }
+      if (status === "finalizado" || status === "bye") {
+        finishedList.push(m);
+        continue;
+      }
+      if (m.match_date >= today) {
+        upcomingList.push(m);
+      }
+    }
+
+    liveList.sort(sortBySchedule);
+    upcomingList.sort(sortBySchedule);
+    finishedList.sort((a, b) => {
+      const byDate = b.match_date.localeCompare(a.match_date);
+      if (byDate !== 0) return byDate;
+      return b.start_time.localeCompare(a.start_time);
+    });
+
+    return {
+      live: liveList,
+      upcoming: upcomingList,
+      finished: finishedList,
+    };
+  }, [matches, today]);
+
+  const upcomingByDate = groupByDate(upcoming);
+  const finishedByDate = groupByDate(finished, true);
+
+  function renderMatchRow(m: Match) {
+    return (
+      <div
+        key={m.id}
+        className={`panel flex flex-wrap items-center justify-between gap-3 p-4 ${
+          m.is_live === true && m.games_team1 == null
+            ? "border-[var(--ok)]/40 ring-1 ring-[var(--ok)]/20"
+            : ""
+        }`}
+      >
+        <div>
+          <p className="text-xs tracking-wide text-[var(--muted)]">
+            {formatShortDateTime(m.match_date, m.start_time)} ·{" "}
+            {m.duration_minutes} min ·{" "}
+            {m.phase === "llave"
+              ? m.bracket_stage
+                ? BRACKET_STAGE_LABELS[m.bracket_stage]
+                : "Llave"
+              : m.zone?.name ?? "Zona"}
+            {m.label ? ` · ${m.label}` : ""}
+            {m.is_live === true && m.games_team1 == null ? (
+              <span className="ml-2 inline-flex items-center gap-1 font-medium text-[var(--ok)]">
+                <span className="live-dot" aria-hidden />
+                En juego
+              </span>
+            ) : null}
+          </p>
+          <p className="mt-1 font-semibold">
+            {m.team1?.name ?? "Por definir"} vs{" "}
+            {m.is_bye ? "BYE" : m.team2?.name ?? "Por definir"}
+          </p>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            {m.category} · {m.branch}
+          </p>
+          {(formatPairNames(
+            findPair(pairs, m.team1_id, m.category, m.branch)
+          ) ||
+            (!m.is_bye &&
+              formatPairNames(
+                findPair(pairs, m.team2_id, m.category, m.branch)
+              ))) && (
+            <div className="mt-1 space-y-0.5 text-xs text-[var(--muted)]">
+              {formatPairNames(
+                findPair(pairs, m.team1_id, m.category, m.branch)
+              ) && (
+                <p>
+                  {m.team1?.name}:{" "}
+                  {formatPairNames(
+                    findPair(pairs, m.team1_id, m.category, m.branch)
+                  )}
+                </p>
+              )}
+              {!m.is_bye &&
+                formatPairNames(
+                  findPair(pairs, m.team2_id, m.category, m.branch)
+                ) && (
+                  <p>
+                    {m.team2?.name}:{" "}
+                    {formatPairNames(
+                      findPair(pairs, m.team2_id, m.category, m.branch)
+                    )}
+                  </p>
+                )}
+            </div>
+          )}
+          {m.cross_rule && (
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              Cruce automático: {m.cross_rule}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {!m.is_bye &&
+            m.games_team1 == null &&
+            m.team1_id &&
+            m.team2_id && (
+              <button
+                type="button"
+                className={
+                  m.is_live === true
+                    ? "btn-secondary border-[var(--ok)]/40 text-[var(--ok)]"
+                    : "btn-secondary"
+                }
+                disabled={pending}
+                onClick={() => {
+                  const fd = new FormData();
+                  fd.set("id", m.id);
+                  fd.set("is_live", m.is_live === true ? "0" : "1");
+                  startTransition(async () => {
+                    const res = await setMatchLiveAction(fd);
+                    notifyAction(
+                      res,
+                      m.is_live === true
+                        ? "Ya no está en juego"
+                        : "Partido en juego"
+                    );
+                  });
+                }}
+              >
+                {m.is_live === true ? (
+                  <>
+                    <span className="live-dot mr-1.5" aria-hidden />
+                    Quitar en juego
+                  </>
+                ) : (
+                  "Marcar en juego"
+                )}
+              </button>
+            )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadEdit(m)}
+          >
+            Editar
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={pending}
+            onClick={() => {
+              if (!confirm("¿Eliminar este partido?")) return;
+              const fd = new FormData();
+              fd.set("id", m.id);
+              startTransition(async () => {
+                const res = await deleteMatchAction(fd);
+                notifyAction(res, "Partido eliminado");
+              });
+            }}
+          >
+            Eliminar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      {!formOpen ? (
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={openNewForm}
+        >
+          Nuevo partido
+        </button>
+      ) : (
+      <form onSubmit={onSubmit} className="panel grid gap-4 p-5 md:grid-cols-3">
+        {editing && <input type="hidden" name="id" value={editing.id} />}
+        <div className="md:col-span-3 flex items-center justify-between gap-3">
+          <h2 className="font-display text-2xl text-[var(--court)]">
+            {editing ? "Editar partido" : "Nuevo partido"}
+          </h2>
+          <button type="button" className="btn-secondary" onClick={reset}>
+            {editing ? "Cancelar" : "Cerrar"}
+          </button>
+        </div>
+
+        <div>
+          <label className="label">Día</label>
+          <input
+            type="date"
+            name="match_date"
+            required
+            className="input"
+            value={form.match_date}
+            onChange={(e) => setForm({ ...form, match_date: e.target.value })}
+          />
+        </div>
+        <div>
+          <label className="label">Horario</label>
+          <input
+            type="time"
+            name="start_time"
+            required
+            className="input"
+            value={form.start_time}
+            onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+          />
+        </div>
+        <div>
+          <label className="label">Duración (min)</label>
+          <input
+            type="number"
+            name="duration_minutes"
+            min={10}
+            max={180}
+            required
+            className="input"
+            value={form.duration_minutes}
+            onChange={(e) =>
+              setForm({ ...form, duration_minutes: e.target.value })
+            }
+          />
+        </div>
+
+        <div>
+          <label className="label">Tipo de partido</label>
+          <select
+            name="phase"
+            className="input"
+            value={form.phase}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                phase: e.target.value as "zona" | "llave",
+                bracket_stage: e.target.value === "llave" ? form.bracket_stage || tournament.bracket_start : "",
+                cross_rule: "",
+                source_match_a_id: "",
+                source_match_b_id: "",
+                is_bye: false,
+              })
+            }
+          >
+            <option value="zona">Zona (fase de grupos)</option>
+            <option value="llave">Llave (eliminatoria)</option>
+          </select>
+        </div>
+        <div>
+          <label className="label">Categoría</label>
+          <select
+            name="category"
+            className="input"
+            value={form.category}
+            onChange={(e) => setForm({ ...form, category: e.target.value })}
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">Rama</label>
+          <select
+            name="branch"
+            className="input"
+            value={form.branch}
+            onChange={(e) => setForm({ ...form, branch: e.target.value })}
+          >
+            {BRANCHES.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {form.phase === "zona" && (
+          <div>
+            <label className="label">Zona</label>
+            <select
+              name="zone_id"
+              className="input"
+              value={form.zone_id}
+              onChange={(e) => setZone(e.target.value)}
+            >
+              <option value="">Elegí zona</option>
+              {zones.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.name} ({z.slot_count} parejas)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {form.phase === "llave" && (
+          <>
+            <input type="hidden" name="zone_id" value={form.zone_id} />
+            <div>
+              <label className="label">Etapa de llave</label>
+              <select
+                name="bracket_stage"
+                className="input"
+                value={form.bracket_stage}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    bracket_stage: e.target.value as BracketStage | "",
+                  })
+                }
+                required
+              >
+                <option value="">Elegí etapa</option>
+                {bracketOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {BRACKET_STAGE_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                El torneo arranca en{" "}
+                {BRACKET_STAGE_LABELS[tournament.bracket_start]} (configurable
+                en Puntuación / Torneo).
+              </p>
+            </div>
+          </>
+        )}
+
+        {form.phase === "zona" && selectedZone && pairingLegend && (
+          <div className="md:col-span-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-3">
+            <p className="label mb-2">
+              Primera ronda de zona ({selectedZone.name})
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {selectedZone.pairings.map((p) => (
+                <button
+                  key={`${p.seed_a}-${p.seed_b}`}
+                  type="button"
+                  className="btn-secondary text-xs"
+                  onClick={() => applyPairing(p)}
+                >
+                  {pairingLabel(p)}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 space-y-1.5 border-t border-[var(--line)] pt-3 text-sm">
+              <p className="text-xs font-medium text-[var(--muted)]">Leyenda</p>
+              {pairingLegend.rows.map((row) => (
+                <p
+                  key={row.key}
+                  className={
+                    row.missing
+                      ? "text-[var(--jr-red)]"
+                      : "text-[var(--ink)]"
+                  }
+                >
+                  <span className="font-medium text-[var(--jr-blue)]">
+                    {row.label}:
+                  </span>{" "}
+                  {row.teamA} <span className="text-[var(--muted)]">vs</span>{" "}
+                  {row.teamB}
+                </p>
+              ))}
+              {pairingLegend.resting.length > 0 && (
+                <p className="text-[var(--muted)]">
+                  <span className="font-medium">No juegan en estos cruces:</span>{" "}
+                  {pairingLegend.resting
+                    .map((t) => `#${t.seed} ${t.name}`)
+                    .join(" · ")}
+                </p>
+              )}
+              {pairingLegend.missingSlots.length > 0 && (
+                <p className="text-[var(--jr-red)]">
+                  Faltan equipos para:{" "}
+                  {pairingLegend.missingSlots.map((n) => `#${n}`).join(", ")}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label className="label">Equipo 1</label>
+          <select
+            name="team1_id"
+            className="input"
+            value={form.team1_id}
+            onChange={(e) => setForm({ ...form, team1_id: e.target.value })}
+          >
+            <option value="">
+              {form.phase === "zona" && form.zone_id
+                ? "Elegí un equipo de la zona"
+                : "Por definir / bye"}
+            </option>
+            {(form.phase === "zona" ? teamsInZone : teams).map((t) => (
+              <option key={t.id} value={t.id}>
+                #{t.seed} {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">Equipo 2</label>
+          <select
+            name="team2_id"
+            className="input"
+            value={form.team2_id}
+            disabled={form.is_bye}
+            onChange={(e) => setForm({ ...form, team2_id: e.target.value })}
+          >
+            <option value="">
+              {form.is_bye
+                ? "BYE (pasa directo)"
+                : form.phase === "zona" && form.zone_id
+                  ? "Elegí un equipo de la zona"
+                  : "Por definir"}
+            </option>
+            {(form.phase === "zona" ? teamsInZone : teams).map((t) => (
+              <option key={t.id} value={t.id}>
+                #{t.seed} {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">Etiqueta</label>
+          <input
+            name="label"
+            className="input"
+            placeholder={
+              form.phase === "zona"
+                ? "1 vs 4, Gan vs Gan…"
+                : "Cuartos 1, Semi A…"
+            }
+            value={form.label}
+            onChange={(e) => setForm({ ...form, label: e.target.value })}
+          />
+        </div>
+
+        {form.phase === "zona" && selectedZone?.slot_count === 4 && (
+          <div className="md:col-span-3 rounded-xl border border-dashed border-[var(--line)] p-4">
+            <p className="mb-1 text-sm font-semibold text-[var(--ink)]">
+              Cruce de zona (después de 1vs4 y 2vs3)
+            </p>
+            <p className="mb-3 text-xs text-[var(--muted)]">
+              En zonas de 4: ganador vs ganador y perdedor vs perdedor. Elegí los
+              dos partidos de primera ronda como fuente; los equipos se completan
+              solos al cargar resultados.
+            </p>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label className="label">Tipo de cruce</label>
+                <select
+                  name="cross_rule"
+                  className="input"
+                  value={form.cross_rule}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      cross_rule: e.target.value,
+                      label:
+                        e.target.value === "ganadores"
+                          ? "Gan vs Gan"
+                          : e.target.value === "perdedores"
+                            ? "Perd vs Perd"
+                            : form.label,
+                    })
+                  }
+                >
+                  <option value="">Sin cruce (partido directo)</option>
+                  <option value="ganadores">Ganador vs Ganador</option>
+                  <option value="perdedores">Perdedor vs Perdedor</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Partido fuente A</label>
+                <select
+                  name="source_match_a_id"
+                  className="input"
+                  value={form.source_match_a_id}
+                  onChange={(e) =>
+                    setForm({ ...form, source_match_a_id: e.target.value })
+                  }
+                >
+                  <option value="">—</option>
+                  {sourceMatchOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatMatchOption(m)}
+                    </option>
+                  ))}
+                </select>
+                {sourceMatchOptions.length === 0 && (
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    No hay partidos de {form.category} · {form.branch}
+                    {form.zone_id ? " en esta zona" : ""}.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="label">Partido fuente B</label>
+                <select
+                  name="source_match_b_id"
+                  className="input"
+                  value={form.source_match_b_id}
+                  onChange={(e) =>
+                    setForm({ ...form, source_match_b_id: e.target.value })
+                  }
+                >
+                  <option value="">—</option>
+                  {sourceMatchOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatMatchOption(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {form.phase === "zona" && selectedZone?.slot_count !== 4 && (
+          <>
+            <input type="hidden" name="cross_rule" value="" />
+            <input type="hidden" name="source_match_a_id" value="" />
+            <input type="hidden" name="source_match_b_id" value="" />
+          </>
+        )}
+
+        {form.phase === "llave" && (
+          <div className="md:col-span-3 rounded-xl border border-dashed border-[var(--jr-blue)]/30 bg-[var(--jr-blue-soft)] p-4">
+            <p className="mb-1 text-sm font-semibold text-[var(--ink)]">
+              Llave eliminatoria
+            </p>
+            <p className="mb-3 text-xs text-[var(--muted)]">
+              Octavos / cuartos / semi / final. Si falta un rival, marcá BYE y el
+              equipo pasa directo.
+            </p>
+            <label className="mb-4 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="is_bye"
+                value="true"
+                checked={form.is_bye}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    is_bye: e.target.checked,
+                    team2_id: e.target.checked ? "" : form.team2_id,
+                    label: e.target.checked ? form.label || "BYE" : form.label,
+                  })
+                }
+              />
+              BYE — un solo equipo avanza (llave vacía)
+            </label>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div>
+                <label className="label">Cruce automático</label>
+                <select
+                  name="cross_rule"
+                  className="input"
+                  value={form.cross_rule}
+                  onChange={(e) =>
+                    setForm({ ...form, cross_rule: e.target.value })
+                  }
+                >
+                  <option value="">Sin cruce (elegir equipos a mano)</option>
+                  {CROSS_RULES.map((r) => (
+                    <option key={r} value={r}>
+                      {r === "ganadores"
+                        ? "Ganador A vs Ganador B"
+                        : "Perdedor A vs Perdedor B"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">Partido fuente A</label>
+                <select
+                  name="source_match_a_id"
+                  className="input"
+                  value={form.source_match_a_id}
+                  onChange={(e) =>
+                    setForm({ ...form, source_match_a_id: e.target.value })
+                  }
+                >
+                  <option value="">—</option>
+                  {sourceMatchOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.phase === "llave" && m.bracket_stage
+                        ? `${BRACKET_STAGE_LABELS[m.bracket_stage]} · `
+                        : "Zona · "}
+                      {formatMatchOption(m)}
+                    </option>
+                  ))}
+                </select>
+                {sourceMatchOptions.length === 0 && (
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    No hay partidos de {form.category} · {form.branch}.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="label">Partido fuente B</label>
+                <select
+                  name="source_match_b_id"
+                  className="input"
+                  value={form.source_match_b_id}
+                  onChange={(e) =>
+                    setForm({ ...form, source_match_b_id: e.target.value })
+                  }
+                >
+                  <option value="">—</option>
+                  {sourceMatchOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.phase === "llave" && m.bracket_stage
+                        ? `${BRACKET_STAGE_LABELS[m.bracket_stage]} · `
+                        : "Zona · "}
+                      {formatMatchOption(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {crossPreview && (
+          <div className="md:col-span-3 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-4 py-3 text-sm">
+            <p className="text-xs font-medium text-[var(--muted)]">
+              {crossPreview.rule === "ganadores"
+                ? "Equipos según ganadores"
+                : "Equipos según perdedores"}
+            </p>
+            <p className="mt-1 font-semibold text-[var(--ink)]">
+              {crossPreview.label1}{" "}
+              <span className="font-normal text-[var(--muted)]">vs</span>{" "}
+              {crossPreview.label2}
+            </p>
+            {crossPreview.waiting ? (
+              <p className="mt-1 text-xs text-[var(--warn)]">
+                Falta resultado en algún partido fuente. Se completa solo cuando
+                estén cargados.
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-[var(--ok)]">
+                Equipo 1 y Equipo 2 se completaron automáticamente.
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="md:col-span-3">
+          <label className="label">Observaciones</label>
+          <input
+            name="notes"
+            className="input"
+            value={form.notes}
+            onChange={(e) => setForm({ ...form, notes: e.target.value })}
+          />
+        </div>
+
+        {previewConflicts.length > 0 && (
+          <div className="md:col-span-3 rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 p-3 text-sm text-[var(--danger)]">
+            <p className="font-semibold">Conflictos de programación</p>
+            <ul className="mt-1 list-disc pl-5">
+              {previewConflicts.map((c, i) => (
+                <li key={`${c.otherMatchId}-${i}`}>{c.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="md:col-span-3">
+          <button type="submit" className="btn-primary" disabled={pending}>
+            {pending
+              ? "Guardando…"
+              : editing
+                ? "Actualizar partido"
+                : "Crear partido"}
+          </button>
+        </div>
+      </form>
+      )}
+
+      <div className="space-y-8">
+        {matches.length === 0 && (
+          <p className="panel p-5 text-sm text-[var(--muted)]">
+            No hay partidos todavía.
+          </p>
+        )}
+
+        {live.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="flex items-center gap-2 font-display text-2xl text-[var(--ok)]">
+              <span className="live-dot" aria-hidden />
+              En juego
+              <span className="text-base font-sans font-medium text-[var(--muted)]">
+                ({live.length})
+              </span>
+            </h3>
+            <div className="space-y-2">{live.map(renderMatchRow)}</div>
+          </section>
+        )}
+
+        {upcoming.length > 0 && (
+          <section className="space-y-4">
+            <h3 className="font-display text-2xl text-[var(--court)]">
+              Próximos{" "}
+              <span className="text-base font-sans font-medium text-[var(--muted)]">
+                ({upcoming.length})
+              </span>
+            </h3>
+            {upcomingByDate.map(([date, list]) => (
+              <div key={date} className="space-y-2">
+                <h4 className="text-sm font-semibold tracking-wide text-[var(--muted)] first-letter:uppercase">
+                  {formatDate(date)}
+                </h4>
+                {list.map(renderMatchRow)}
+              </div>
+            ))}
+          </section>
+        )}
+
+        {finished.length > 0 && (
+          <section className="space-y-3">
+            <button
+              type="button"
+              className="group flex w-full items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-left shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-[var(--jr-blue)] hover:bg-[var(--jr-blue-soft)] hover:shadow-md active:translate-y-0"
+              onClick={() => setFinishedOpen((open) => !open)}
+              aria-expanded={finishedOpen}
+            >
+              <span className="font-display text-2xl text-[var(--court)]">
+                Finalizados{" "}
+                <span className="text-base font-sans font-medium text-[var(--muted)]">
+                  ({finished.length})
+                </span>
+              </span>
+              <span className="text-sm font-medium text-[var(--jr-blue)] transition group-hover:underline underline-offset-2">
+                {finishedOpen ? "Ocultar" : "Ver"}
+              </span>
+            </button>
+
+            {finishedOpen &&
+              finishedByDate.map(([date, list]) => (
+                <div key={date} className="space-y-2">
+                  <h4 className="text-sm font-semibold tracking-wide text-[var(--muted)] first-letter:uppercase">
+                    {formatDate(date)}
+                  </h4>
+                  {list.map(renderMatchRow)}
+                </div>
+              ))}
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
