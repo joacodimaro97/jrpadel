@@ -226,7 +226,11 @@ export function MatchManager({
 
   const bracketOptions = availableBracketStages(tournament.bracket_start);
 
-  /** Partidos fuente filtrados por categoría, rama y (en zona) zona */
+  /**
+   * Partidos fuente filtrados por categoría, rama y (en zona) zona.
+   * En zona de 4, gan vs gan / perd vs perd solo pueden tomar la 1ª ronda
+   * (1vs4, 2vs3): nunca otro cruce derivado (p. ej. Perd vs Perd).
+   */
   const sourceMatchOptions = useMemo(() => {
     return matches.filter((m) => {
       if (editing?.id && m.id === editing.id) return false;
@@ -235,6 +239,8 @@ export function MatchManager({
       if (form.phase === "zona") {
         if (m.phase === "llave") return false;
         if (form.zone_id && m.zone_id !== form.zone_id) return false;
+        // Solo partidos directos de primera ronda como fuente del cruce
+        if (form.cross_rule && m.cross_rule) return false;
       }
       return true;
     });
@@ -245,6 +251,7 @@ export function MatchManager({
     form.branch,
     form.phase,
     form.zone_id,
+    form.cross_rule,
   ]);
 
   // Si cambian filtros, limpiar fuentes que ya no aplican
@@ -818,9 +825,10 @@ export function MatchManager({
               Cruce de zona (después de 1vs4 y 2vs3)
             </p>
             <p className="mb-3 text-xs text-[var(--muted)]">
-              En zonas de 4: ganador vs ganador y perdedor vs perdedor. Elegí los
-              dos partidos de primera ronda como fuente; los equipos se completan
-              solos al cargar resultados.
+              En zonas de 4: ganador vs ganador y perdedor vs perdedor. Solo
+              aparecen los partidos de primera ronda (1vs4 y 2vs3). Los equipos
+              quedan por definir hasta que haya resultado; después se completan
+              solos.
             </p>
             <div className="grid gap-4 md:grid-cols-3">
               <div>
@@ -858,16 +866,21 @@ export function MatchManager({
                   }
                 >
                   <option value="">—</option>
-                  {sourceMatchOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {formatMatchOption(m)}
-                    </option>
-                  ))}
+                  {sourceMatchOptions
+                    .filter((m) => m.id !== form.source_match_b_id)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {formatMatchOption(m)}
+                      </option>
+                    ))}
                 </select>
                 {sourceMatchOptions.length === 0 && (
                   <p className="mt-1 text-xs text-[var(--muted)]">
-                    No hay partidos de {form.category} · {form.branch}
-                    {form.zone_id ? " en esta zona" : ""}.
+                    {form.cross_rule
+                      ? "Creá antes los partidos de 1ª ronda (1vs4 y 2vs3) en esta zona."
+                      : `No hay partidos de ${form.category} · ${form.branch}${
+                          form.zone_id ? " en esta zona" : ""
+                        }.`}
                   </p>
                 )}
               </div>
@@ -882,11 +895,13 @@ export function MatchManager({
                   }
                 >
                   <option value="">—</option>
-                  {sourceMatchOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {formatMatchOption(m)}
-                    </option>
-                  ))}
+                  {sourceMatchOptions
+                    .filter((m) => m.id !== form.source_match_a_id)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {formatMatchOption(m)}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
