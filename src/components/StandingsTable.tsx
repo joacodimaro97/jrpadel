@@ -37,8 +37,8 @@ function Podium({ rows }: { rows: Standing[] }) {
               <span className="ml-1 font-sans text-sm text-[var(--muted)]">pts</span>
             </p>
             <p className="mt-2 text-xs text-[var(--muted)]">
-              {row.matches_won} ganados · {row.matches_lost} perdidos ·{" "}
-              {row.games_won} games
+              {row.matches_won + row.matches_lost} jugados · {row.matches_won}{" "}
+              ganados · {row.matches_lost} perdidos · {row.games_won} games
             </p>
           </div>
         );
@@ -66,8 +66,24 @@ export function StandingsTable({ rows }: { rows: Standing[] }) {
             <tr>
               <th className="px-4 py-3 font-medium">#</th>
               <th className="px-4 py-3 font-medium">Equipo</th>
-              <th className="px-4 py-3 text-center font-medium">PG</th>
-              <th className="px-4 py-3 text-center font-medium">PP</th>
+              <th
+                className="px-4 py-3 text-center font-medium"
+                title="Partidos jugados"
+              >
+                PJ
+              </th>
+              <th
+                className="px-4 py-3 text-center font-medium"
+                title="Partidos ganados"
+              >
+                PG
+              </th>
+              <th
+                className="px-4 py-3 text-center font-medium"
+                title="Partidos perdidos"
+              >
+                PP
+              </th>
               <th className="px-4 py-3 text-center font-medium">
                 <span className="inline-flex items-center justify-center gap-1">
                   <IconGames className="h-3.5 w-3.5" />
@@ -100,6 +116,9 @@ export function StandingsTable({ rows }: { rows: Standing[] }) {
                 <td className="px-4 py-3">
                   <p className="font-semibold text-[var(--ink)]">{row.team_name}</p>
                   <p className="text-xs text-[var(--muted)]">{row.zone_name}</p>
+                </td>
+                <td className="px-4 py-3 text-center tabular-nums">
+                  {row.matches_won + row.matches_lost}
                 </td>
                 <td className="px-4 py-3 text-center tabular-nums">{row.matches_won}</td>
                 <td className="px-4 py-3 text-center tabular-nums">{row.matches_lost}</td>

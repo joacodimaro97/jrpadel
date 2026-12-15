@@ -209,7 +209,8 @@ export default async function HomePage() {
                         {row.team_name}
                       </span>
                       <span className="block text-xs text-[var(--muted)]">
-                        {row.zone_name} · {row.matches_won}G {row.matches_lost}P
+                        {row.zone_name} · {row.matches_won + row.matches_lost}PJ ·{" "}
+                        {row.matches_won}G {row.matches_lost}P
                       </span>
                     </span>
                     <span className="font-display text-2xl tabular-nums text-[var(--ink)]">
