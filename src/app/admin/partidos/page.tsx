@@ -24,7 +24,8 @@ export default async function AdminPartidosPage() {
         <h1 className="font-display text-5xl text-[var(--court)]">Partidos</h1>
         <p className="mt-2 text-[var(--muted)]">
           Separá partidos de <strong>zona</strong> (1vs4, 2vs3, gan vs gan…) de
-          la <strong>llave</strong> (octavos, cuartos, semi, final).
+          la <strong>llave</strong> (octavos, cuartos, semi, final). Usá los
+          bloques libres para ver huecos de horario.
         </p>
       </header>
       <MatchManager

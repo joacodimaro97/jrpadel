@@ -1,10 +1,10 @@
 import { ResultsManager } from "@/components/admin/ResultsManager";
-import { getMatches } from "@/lib/queries";
+import { getMatches, getZones } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminResultadosPage() {
-  const matches = await getMatches();
+  const [matches, zones] = await Promise.all([getMatches(), getZones()]);
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -17,7 +17,7 @@ export default async function AdminResultadosPage() {
           cruces de segunda ronda se actualizan solos.
         </p>
       </header>
-      <ResultsManager matches={matches} />
+      <ResultsManager matches={matches} zones={zones} />
     </div>
   );
 }

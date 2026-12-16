@@ -8,6 +8,7 @@ import {
   updateMatchAction,
 } from "@/lib/actions/matches";
 import { findScheduleConflicts } from "@/lib/conflicts";
+import { buildDaySlots, scheduleDates } from "@/lib/schedule";
 import {
   BRANCHES,
   BRACKET_STAGE_LABELS,
@@ -30,6 +31,7 @@ import { notifyAction } from "@/lib/toast";
 import {
   formatDate,
   formatMatchOption,
+  formatShortDate,
   formatShortDateTime,
   formatTime,
 } from "@/lib/time";
@@ -132,6 +134,13 @@ export function MatchManager({
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const today = todayISO();
+  const [slotDate, setSlotDate] = useState(today);
+  const [slotDayStart, setSlotDayStart] = useState("12:20");
+  const [slotDayEnd, setSlotDayEnd] = useState("23:00");
+  const [slotDuration, setSlotDuration] = useState("40");
+  const [slotFilter, setSlotFilter] = useState<"libres" | "ocupados" | "todos">(
+    "libres"
+  );
 
   const selectedZone = useMemo(
     () => zones.find((z) => z.id === form.zone_id) ?? null,
@@ -345,12 +354,53 @@ export function MatchManager({
     setFormOpen(false);
   }
 
-  function openNewForm() {
+  function openNewForm(prefill?: {
+    match_date?: string;
+    start_time?: string;
+    duration_minutes?: string;
+  }) {
     setEditing(null);
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      match_date: prefill?.match_date ?? "",
+      start_time: prefill?.start_time ?? emptyForm.start_time,
+      duration_minutes: prefill?.duration_minutes ?? emptyForm.duration_minutes,
+    });
     setFormOpen(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+  const daySlotOptions = useMemo(
+    () => scheduleDates(matches, today),
+    [matches, today]
+  );
+
+  const effectiveSlotDate = slotDate < today ? today : slotDate;
+
+  // No quedarse en un día pasado (p. ej. si cambió la fecha del sistema)
+  useEffect(() => {
+    if (slotDate < today) setSlotDate(today);
+  }, [slotDate, today]);
+
+  const daySlots = useMemo(
+    () =>
+      buildDaySlots(
+        matches,
+        effectiveSlotDate,
+        slotDayStart,
+        slotDayEnd,
+        Number(slotDuration) || 40
+      ),
+    [matches, effectiveSlotDate, slotDayStart, slotDayEnd, slotDuration]
+  );
+
+  const freeSlotCount = daySlots.filter((s) => s.free).length;
+  const busySlotCount = daySlots.length - freeSlotCount;
+  const visibleSlots = useMemo(() => {
+    if (slotFilter === "libres") return daySlots.filter((s) => s.free);
+    if (slotFilter === "ocupados") return daySlots.filter((s) => !s.free);
+    return daySlots;
+  }, [daySlots, slotFilter]);
 
   function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -548,7 +598,7 @@ export function MatchManager({
         <button
           type="button"
           className="btn-primary"
-          onClick={openNewForm}
+          onClick={() => openNewForm()}
         >
           Nuevo partido
         </button>
@@ -1071,6 +1121,205 @@ export function MatchManager({
         </div>
       </form>
       )}
+
+      <section className="panel space-y-4 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl text-[var(--court)]">
+              Bloques de horario
+            </h2>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Arranca desde las 12:20 y avanza de a bloques. Filtrá libres u
+              ocupados; en los libres tenés atajo a nuevo partido.
+            </p>
+          </div>
+          <div
+            className="inline-flex rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-1"
+            role="group"
+            aria-label="Filtrar bloques"
+          >
+            {(
+              [
+                ["libres", "Libres"],
+                ["ocupados", "Ocupados"],
+                ["todos", "Todos"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                  slotFilter === value
+                    ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm"
+                    : "text-[var(--muted)] hover:text-[var(--ink)]"
+                }`}
+                aria-pressed={slotFilter === value}
+                onClick={() => setSlotFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {daySlotOptions.length > 1 && (
+          <div className="flex flex-wrap gap-2">
+            {daySlotOptions.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={
+                  d === effectiveSlotDate
+                    ? "btn-primary text-xs"
+                    : "btn-secondary text-xs"
+                }
+                onClick={() => setSlotDate(d)}
+              >
+                {formatShortDate(d)}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="label">Día</label>
+            <input
+              type="date"
+              className="input"
+              min={today}
+              value={effectiveSlotDate}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSlotDate(next < today ? today : next);
+              }}
+            />
+          </div>
+          <div>
+            <label className="label">Desde (referencia)</label>
+            <input
+              type="time"
+              className="input"
+              value={slotDayStart}
+              onChange={(e) => setSlotDayStart(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              Por defecto 12:20
+            </p>
+          </div>
+          <div>
+            <label className="label">Hasta</label>
+            <input
+              type="time"
+              className="input"
+              value={slotDayEnd}
+              onChange={(e) => setSlotDayEnd(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="label">Duración del bloque (min)</label>
+            <input
+              type="number"
+              min={10}
+              max={180}
+              step={5}
+              className="input"
+              value={slotDuration}
+              onChange={(e) => setSlotDuration(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {daySlots.length === 0 ? (
+          <p className="text-sm text-[var(--muted)]">
+            Ajustá desde / hasta para generar bloques de {slotDuration || "40"}{" "}
+            min.
+          </p>
+        ) : visibleSlots.length === 0 ? (
+          <p className="text-sm text-[var(--muted)]">
+            No hay bloques{" "}
+            {slotFilter === "libres"
+              ? "libres"
+              : slotFilter === "ocupados"
+                ? "ocupados"
+                : ""}{" "}
+            en esta franja.
+          </p>
+        ) : (
+          <>
+            <p className="text-xs text-[var(--muted)]">
+              {formatShortDate(effectiveSlotDate)} desde {slotDayStart} ·{" "}
+              {freeSlotCount} libre{freeSlotCount === 1 ? "" : "s"} ·{" "}
+              {busySlotCount} ocupado
+              {busySlotCount === 1 ? "" : "s"}
+              {slotFilter !== "todos"
+                ? ` · mostrando ${slotFilter}`
+                : ""}
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {visibleSlots.map((slot) => {
+                if (slot.free) {
+                  return (
+                    <div
+                      key={slot.start}
+                      className="flex flex-col rounded-xl border border-dashed border-[var(--ok)]/50 bg-[var(--ok)]/5 px-3 py-3"
+                    >
+                      <p className="text-xs font-medium uppercase tracking-wide text-[var(--ok)]">
+                        Libre
+                      </p>
+                      <p className="mt-1 font-semibold text-[var(--ink)]">
+                        {slot.start} – {slot.end}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn-primary mt-3 w-full text-xs"
+                        onClick={() =>
+                          openNewForm({
+                            match_date: effectiveSlotDate,
+                            start_time: slot.start,
+                            duration_minutes: String(
+                              Number(slotDuration) || 40
+                            ),
+                          })
+                        }
+                      >
+                        Nuevo partido
+                      </button>
+                    </div>
+                  );
+                }
+
+                const m = slot.matches[0];
+                return (
+                  <div
+                    key={slot.start}
+                    className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] px-3 py-3"
+                  >
+                    <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted)]">
+                      Ocupado
+                    </p>
+                    <p className="mt-1 font-semibold text-[var(--ink)]">
+                      {slot.start} – {slot.end}
+                    </p>
+                    {m && (
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        {m.team1?.name ?? "Por definir"} vs{" "}
+                        {m.is_bye ? "BYE" : m.team2?.name ?? "Por definir"}
+                        {m.label ? ` · ${m.label}` : ""}
+                      </p>
+                    )}
+                    {slot.matches.length > 1 && (
+                      <p className="mt-0.5 text-xs text-[var(--warn)]">
+                        +{slot.matches.length - 1} más en este horario
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
 
       <div className="space-y-8">
         {matches.length === 0 && (

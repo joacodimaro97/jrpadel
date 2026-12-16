@@ -12,6 +12,7 @@ import {
   IconZone,
 } from "@/components/Icons";
 import { MatchCard } from "@/components/MatchCard";
+import { ScheduleBlocksPublic } from "@/components/ScheduleBlocksPublic";
 import { formatDate } from "@/lib/time";
 import {
   BRANCHES,
@@ -146,6 +147,8 @@ export function PartidosView({
 
   return (
     <div className="space-y-8">
+      <ScheduleBlocksPublic matches={matches} />
+
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
