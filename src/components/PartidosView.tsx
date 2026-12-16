@@ -314,18 +314,32 @@ export function PartidosView({
               ({upcoming.length})
             </span>
           </h2>
-          {upcomingByDate.map(([d, list]) => (
-            <div key={d} className="space-y-3">
-              <h3 className="text-sm font-semibold tracking-wide first-letter:uppercase text-[var(--muted)]">
-                {formatDate(d)}
-              </h3>
-              <div className="grid gap-3 lg:grid-cols-2">
-                {list.map((m) => (
-                  <MatchCard key={m.id} match={m} pairs={pairs} />
-                ))}
+          {/* Si no hay en juego, el próximo va en cancha con countdown */}
+          {live.length === 0 && (
+            <MatchCard
+              match={upcoming[0]}
+              pairs={pairs}
+              featured
+            />
+          )}
+          {upcomingByDate.map(([d, list]) => {
+            const cards = list.filter(
+              (m) => !(live.length === 0 && m.id === upcoming[0].id)
+            );
+            if (cards.length === 0) return null;
+            return (
+              <div key={d} className="space-y-3">
+                <h3 className="text-sm font-semibold tracking-wide first-letter:uppercase text-[var(--muted)]">
+                  {formatDate(d)}
+                </h3>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  {cards.map((m) => (
+                    <MatchCard key={m.id} match={m} pairs={pairs} />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </section>
       )}
 

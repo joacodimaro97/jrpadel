@@ -7,6 +7,7 @@ import {
   IconWin,
   IconZone,
 } from "@/components/Icons";
+import { LiveCourtMatch } from "@/components/LiveCourtMatch";
 import { StatusBadge } from "@/components/StatusBadge";
 import { findPair, formatPairNames } from "@/lib/pairs";
 import {
@@ -64,13 +65,24 @@ function TeamRow({
 export function MatchCard({
   match,
   pairs = [],
+  featured = false,
 }: {
   match: Match;
   pairs?: TeamPair[];
+  /** Destaca en cancha: en juego, o próximo con countdown */
+  featured?: boolean;
 }) {
   const status = getMatchStatus(match);
   const live = status === "en_juego";
   const finished = status === "finalizado";
+
+  if (live) {
+    return <LiveCourtMatch match={match} pairs={pairs} mode="live" />;
+  }
+
+  if (featured) {
+    return <LiveCourtMatch match={match} pairs={pairs} mode="countdown" />;
+  }
 
   const players1 = formatPairNames(
     findPair(pairs, match.team1_id, match.category, match.branch)

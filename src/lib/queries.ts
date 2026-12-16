@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { argentinaNow, timeToMinutes } from "@/lib/time";
 import type {
   Match,
   ScoringConfig,
@@ -117,9 +118,8 @@ export async function getTournamentConfig(): Promise<TournamentConfig> {
 
 export async function getDashboardStats() {
   const matches = await getMatches();
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  // Vercel corre en UTC; los horarios del torneo son hora Argentina
+  const { date: today, minutes: currentMinutes } = argentinaNow();
 
   let programados = 0;
   let pendientes = 0;
@@ -141,8 +141,7 @@ export async function getDashboardStats() {
       if (status === "en_juego") return true;
       if (m.match_date > today) return true;
       if (m.match_date < today) return false;
-      const [h, min] = m.start_time.split(":").map(Number);
-      return h * 60 + min >= currentMinutes;
+      return timeToMinutes(m.start_time) >= currentMinutes;
     })
     .sort((a, b) => {
       const aLive = getMatchStatus(a) === "en_juego" ? 0 : 1;

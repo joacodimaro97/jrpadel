@@ -192,6 +192,17 @@ export function IconWin(props: IconProps) {
   );
 }
 
+/** Guante de boxeo (vista lateral) */
+export function IconBoxingGlove(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M8.5 14.5c-2.2-.3-3.8-2.2-3.8-4.4C4.7 7.5 6.7 5.5 9.2 5.5h3.3c2.2 0 4 1.8 4 4v.8c0 1.6-.7 3-1.9 4l-1.1.9H10l-1.5-.7Z" />
+      <path d="M10 14.8v3.2c0 1.2.9 2.2 2.1 2.2h.6c1 0 1.8-.8 1.8-1.8v-3.1" />
+      <path d="M7.2 11.2h7.8" />
+    </Svg>
+  );
+}
+
 export function IconTeam(props: IconProps) {
   return (
     <Svg {...props}>

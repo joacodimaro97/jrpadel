@@ -155,8 +155,13 @@ export default async function HomePage() {
                 No hay partidos próximos cargados.
               </p>
             ) : (
-              stats.upcoming.map((m) => (
-                <MatchCard key={m.id} match={m} pairs={pairs} />
+              stats.upcoming.map((m, i) => (
+                <MatchCard
+                  key={m.id}
+                  match={m}
+                  pairs={pairs}
+                  featured={i === 0}
+                />
               ))
             )}
           </div>
