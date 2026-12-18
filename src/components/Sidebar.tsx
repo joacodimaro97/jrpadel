@@ -30,6 +30,7 @@ const adminLinks = [
   { href: "/admin/equipos", label: "Equipos", Icon: IconUsers },
   { href: "/admin/partidos", label: "Partidos", Icon: IconCalendar },
   { href: "/admin/resultados", label: "Resultados", Icon: IconResults },
+  { href: "/admin/posiciones", label: "Posiciones", Icon: IconTrophy },
   { href: "/admin/configuracion", label: "Configuración", Icon: IconSettings },
 ];
 

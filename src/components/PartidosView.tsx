@@ -12,8 +12,10 @@ import {
   IconZone,
 } from "@/components/Icons";
 import { MatchCard } from "@/components/MatchCard";
+import { MatchProgressStrip } from "@/components/MatchProgressStrip";
 import { ScheduleBlocksPublic } from "@/components/ScheduleBlocksPublic";
-import { formatDate } from "@/lib/time";
+import { computeMatchProgress } from "@/lib/match-progress";
+import { argentinaNow, formatDate } from "@/lib/time";
 import {
   BRANCHES,
   CATEGORIES,
@@ -23,14 +25,6 @@ import {
   type TeamPair,
   type Zone,
 } from "@/lib/types";
-
-function todayISO() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 function sortBySchedule(a: Match, b: Match) {
   const byDate = a.match_date.localeCompare(b.match_date);
@@ -69,7 +63,7 @@ export function PartidosView({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [finishedOpen, setFinishedOpen] = useState(false);
 
-  const today = todayISO();
+  const today = argentinaNow().date;
 
   const filtered = useMemo(() => {
     return matches.filter((m) => {
@@ -88,9 +82,10 @@ export function PartidosView({
     });
   }, [matches, date, zoneId, teamId, category, branch]);
 
-  const { live, upcoming, finished } = useMemo(() => {
+  const { live, todayUpcoming, laterUpcoming, finished } = useMemo(() => {
     const liveList: Match[] = [];
-    const upcomingList: Match[] = [];
+    const todayList: Match[] = [];
+    const laterList: Match[] = [];
     const finishedList: Match[] = [];
 
     for (const m of filtered) {
@@ -103,13 +98,16 @@ export function PartidosView({
         finishedList.push(m);
         continue;
       }
-      if (m.match_date >= today) {
-        upcomingList.push(m);
+      if (m.match_date === today) {
+        todayList.push(m);
+      } else if (m.match_date > today) {
+        laterList.push(m);
       }
     }
 
     liveList.sort(sortBySchedule);
-    upcomingList.sort(sortBySchedule);
+    todayList.sort(sortBySchedule);
+    laterList.sort(sortBySchedule);
     finishedList.sort((a, b) => {
       const byDate = b.match_date.localeCompare(a.match_date);
       if (byDate !== 0) return byDate;
@@ -118,12 +116,13 @@ export function PartidosView({
 
     return {
       live: liveList,
-      upcoming: upcomingList,
+      todayUpcoming: todayList,
+      laterUpcoming: laterList,
       finished: finishedList,
     };
   }, [filtered, today]);
 
-  const upcomingByDate = groupByDate(upcoming);
+  const laterByDate = groupByDate(laterUpcoming);
   const finishedByDate = groupByDate(finished, true);
   const availableDates = useMemo(
     () => [...new Set(matches.map((m) => m.match_date))].sort(),
@@ -142,13 +141,67 @@ export function PartidosView({
     setBranch("");
   };
 
+  const todayCount = live.length + todayUpcoming.length;
   const empty =
-    live.length === 0 && upcoming.length === 0 && finished.length === 0;
+    todayCount === 0 &&
+    laterUpcoming.length === 0 &&
+    finished.length === 0;
+
+  const progress = useMemo(
+    () => computeMatchProgress({ zones, teams, pairs, matches }),
+    [zones, teams, pairs, matches]
+  );
+
+  const featuredToday =
+    live.length === 0 && todayUpcoming.length > 0 ? todayUpcoming[0] : null;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
+      <MatchProgressStrip progress={progress} />
+
+      {/* Prioridad: partidos de hoy */}
+      {(live.length > 0 || todayUpcoming.length > 0) && (
+        <section className="space-y-3">
+          <h2 className="flex items-center gap-2 font-display text-2xl text-[var(--court)]">
+            {live.length > 0 ? (
+              <IconLive className="h-5 w-5 text-[var(--ok)]" />
+            ) : (
+              <IconCalendar className="h-5 w-5 text-[var(--jr-blue)]" />
+            )}
+            Hoy
+            <span className="text-base font-sans font-medium text-[var(--muted)]">
+              ({todayCount})
+            </span>
+          </h2>
+
+          {live.length > 0 && (
+            <div className="grid gap-3 lg:grid-cols-2">
+              {live.map((m) => (
+                <MatchCard key={m.id} match={m} pairs={pairs} />
+              ))}
+            </div>
+          )}
+
+          {featuredToday && (
+            <MatchCard match={featuredToday} pairs={pairs} featured />
+          )}
+
+          {todayUpcoming.length > 0 && (
+            <div className="grid gap-3 lg:grid-cols-2">
+              {todayUpcoming
+                .filter((m) => m.id !== featuredToday?.id)
+                .map((m) => (
+                  <MatchCard key={m.id} match={m} pairs={pairs} />
+                ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Horarios libres / ocupados */}
       <ScheduleBlocksPublic matches={matches} />
 
+      {/* Filtros */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -260,7 +313,10 @@ export function PartidosView({
             </label>
             <label className="block">
               <span className="label inline-flex items-center gap-1.5">
-                <BranchIcon branch={branch || "Caballeros"} className="h-3.5 w-3.5" />
+                <BranchIcon
+                  branch={branch || "Caballeros"}
+                  className="h-3.5 w-3.5"
+                />
                 Rama
               </span>
               <select
@@ -288,61 +344,32 @@ export function PartidosView({
         </p>
       )}
 
-      {live.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="flex items-center gap-2 font-display text-2xl text-[var(--ok)]">
-            <IconLive className="h-5 w-5" />
-            En juego
-            <span className="text-base font-sans font-medium text-[var(--muted)]">
-              ({live.length})
-            </span>
-          </h2>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {live.map((m) => (
-              <MatchCard key={m.id} match={m} pairs={pairs} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {upcoming.length > 0 && (
+      {/* Próximos días */}
+      {laterUpcoming.length > 0 && (
         <section className="space-y-4">
           <h2 className="flex items-center gap-2 font-display text-2xl text-[var(--court)]">
             <IconCalendar className="h-5 w-5 text-[var(--jr-blue)]" />
-            Próximos{" "}
+            Próximos días
             <span className="text-base font-sans font-medium text-[var(--muted)]">
-              ({upcoming.length})
+              ({laterUpcoming.length})
             </span>
           </h2>
-          {/* Si no hay en juego, el próximo va en cancha con countdown */}
-          {live.length === 0 && (
-            <MatchCard
-              match={upcoming[0]}
-              pairs={pairs}
-              featured
-            />
-          )}
-          {upcomingByDate.map(([d, list]) => {
-            const cards = list.filter(
-              (m) => !(live.length === 0 && m.id === upcoming[0].id)
-            );
-            if (cards.length === 0) return null;
-            return (
-              <div key={d} className="space-y-3">
-                <h3 className="text-sm font-semibold tracking-wide first-letter:uppercase text-[var(--muted)]">
-                  {formatDate(d)}
-                </h3>
-                <div className="grid gap-3 lg:grid-cols-2">
-                  {cards.map((m) => (
-                    <MatchCard key={m.id} match={m} pairs={pairs} />
-                  ))}
-                </div>
+          {laterByDate.map(([d, list]) => (
+            <div key={d} className="space-y-3">
+              <h3 className="text-sm font-semibold tracking-wide first-letter:uppercase text-[var(--muted)]">
+                {formatDate(d)}
+              </h3>
+              <div className="grid gap-3 lg:grid-cols-2">
+                {list.map((m) => (
+                  <MatchCard key={m.id} match={m} pairs={pairs} />
+                ))}
               </div>
-            );
-          })}
+            </div>
+          ))}
         </section>
       )}
 
+      {/* Finalizados */}
       {finished.length > 0 && (
         <section className="space-y-3">
           <button

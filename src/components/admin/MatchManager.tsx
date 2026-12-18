@@ -26,6 +26,9 @@ import {
   type Zone,
   type ZonePairing,
 } from "@/lib/types";
+import { PendingCrossesPanel } from "@/components/admin/PendingCrossesPanel";
+import { MatchProgressStrip } from "@/components/MatchProgressStrip";
+import { computeMatchProgress } from "@/lib/match-progress";
 import { findPair, formatPairNames } from "@/lib/pairs";
 import { notifyAction } from "@/lib/toast";
 import {
@@ -592,8 +595,15 @@ export function MatchManager({
     );
   }
 
+  const progress = useMemo(
+    () => computeMatchProgress({ zones, teams, pairs, matches }),
+    [zones, teams, pairs, matches]
+  );
+
   return (
     <div className="space-y-8">
+      <MatchProgressStrip progress={progress} />
+
       {!formOpen ? (
         <button
           type="button"
@@ -1320,6 +1330,13 @@ export function MatchManager({
           </>
         )}
       </section>
+
+      <PendingCrossesPanel
+        matches={matches}
+        teams={teams}
+        zones={zones}
+        pairs={pairs}
+      />
 
       <div className="space-y-8">
         {matches.length === 0 && (

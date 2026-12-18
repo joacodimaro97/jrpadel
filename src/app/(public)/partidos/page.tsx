@@ -30,7 +30,7 @@ export default async function PartidosPage() {
       <PageHeader
         eyebrow="Calendario"
         title="Partidos"
-        description="Horarios libres para reservar, partidos en juego, próximos y finalizados."
+        description="Partidos de hoy, horarios libres u ocupados, y el resto del calendario."
       />
 
       <PartidosView

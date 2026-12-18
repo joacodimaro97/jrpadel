@@ -116,6 +116,77 @@ export type Standing = {
   total_points: number;
 };
 
+export type TiebreakReason =
+  | "head_to_head"
+  | "games_for"
+  | "games_against"
+  | "draw";
+
+/** Fila de clasificación de zona por pareja (categoría + rama) */
+export type ZoneStandingRow = {
+  team_id: string;
+  team_name: string;
+  zone_id: string;
+  zone_name: string;
+  pair_names: string;
+  matches_played: number;
+  matches_won: number;
+  matches_lost: number;
+  games_for: number;
+  games_against: number;
+  games_diff: number;
+  /** null si aún no jugó los 2 partidos de zona */
+  position: 1 | 2 | 3 | 4 | null;
+  status: "complete" | "missing_one" | "no_matches";
+  /** Criterio aplicado cuando hubo igualdad en diferencia de games */
+  tiebreak?: TiebreakReason | null;
+};
+
+export type CupSide = {
+  team_id: string | null;
+  team_name: string | null;
+  pair_names: string | null;
+  zone_name: string | null;
+  position: number | null;
+  label: string;
+};
+
+export type CupMatchup = {
+  id: string;
+  stage: "semifinal" | "final" | "perdedores";
+  label: string;
+  side_a: CupSide;
+  side_b: CupSide;
+  /** Games del partido (oro: semis/final 9, perdedores 6; plata: todo 6) */
+  games_to: 9 | 6;
+};
+
+export type CupBracket = {
+  cup: "oro" | "plata";
+  games_to: 9 | 6;
+  semis: [CupMatchup, CupMatchup];
+  final: CupMatchup;
+  /** 3º puesto: perdedores de las semis */
+  losers: CupMatchup;
+};
+
+export type CupPodiumPlace = 1 | 2 | 3 | 4;
+
+export type CupPodiumRow = {
+  place: CupPodiumPlace;
+  place_label: string;
+  team_id: string | null;
+  team_name: string | null;
+  pair_names: string | null;
+  zone_name: string | null;
+  status: "defined" | "pending";
+};
+
+export type CupPodium = {
+  cup: "oro" | "plata";
+  rows: CupPodiumRow[];
+};
+
 export type MatchStatus =
   | "en_juego"
   | "programado"

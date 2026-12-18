@@ -57,6 +57,42 @@ export function IconTrophy(props: IconProps) {
   );
 }
 
+/** Copa rellena para 1º/2º (oro) o 3º/4º (plata) en clasificación de zona */
+export function IconCup({
+  variant = "gold",
+  className = "h-4 w-4",
+}: {
+  variant?: "gold" | "silver";
+  className?: string;
+}) {
+  const fill = variant === "gold" ? "#D4A017" : "#9CA3AF";
+  const stroke = variant === "gold" ? "#B8860B" : "#6B7280";
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`shrink-0 ${className}`}
+      aria-hidden
+    >
+      <path
+        d="M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4Z"
+        fill={fill}
+        stroke={stroke}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M7 6H5a3 3 0 0 0 3 3M17 6h2a3 3 0 0 1-3 3"
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function IconResults(props: IconProps) {
   return (
     <Svg {...props}>
