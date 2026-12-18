@@ -480,8 +480,12 @@ export function resolveCupPodium(params: {
   );
 
   const finalMatch =
-    llave.find((m) => m.bracket_stage === "final" && isFinishedMatch(m)) ??
-    null;
+    llave.find(
+      (m) =>
+        m.bracket_stage === "final" &&
+        !labelLooksLikeLosers(m.label) &&
+        isFinishedMatch(m)
+    ) ?? null;
 
   const semiFinished = llave.filter(
     (m) => m.bracket_stage === "semifinal" && isFinishedMatch(m)
@@ -493,10 +497,7 @@ export function resolveCupPodium(params: {
 
   const losersMatch =
     llave.find(
-      (m) =>
-        isFinishedMatch(m) &&
-        m.bracket_stage !== "final" &&
-        labelLooksLikeLosers(m.label)
+      (m) => isFinishedMatch(m) && labelLooksLikeLosers(m.label)
     ) ??
     llave.find(
       (m) =>

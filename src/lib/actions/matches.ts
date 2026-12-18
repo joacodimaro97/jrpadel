@@ -85,7 +85,7 @@ function parseMatchForm(formData: FormData) {
 }
 
 function buildMatchPayload(data: z.infer<typeof matchSchema>, start_time: string) {
-  const isBye = Boolean(data.is_bye) || (Boolean(data.team1_id) !== Boolean(data.team2_id) && data.phase === "llave" && !data.team2_id);
+  const isBye = Boolean(data.is_bye);
   return {
     match_date: data.match_date,
     start_time,
@@ -97,7 +97,7 @@ function buildMatchPayload(data: z.infer<typeof matchSchema>, start_time: string
     is_bye: isBye,
     team1_id: data.team1_id,
     team2_id: isBye ? null : data.team2_id,
-    zone_id: data.phase === "zona" ? data.zone_id : data.zone_id,
+    zone_id: data.phase === "zona" ? data.zone_id : null,
     label: data.label,
     source_match_a_id: data.source_match_a_id,
     source_match_b_id: data.source_match_b_id,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import {
   createMatchAction,
   deleteMatchAction,
@@ -13,19 +13,35 @@ import {
   BRANCHES,
   BRACKET_STAGE_LABELS,
   CATEGORIES,
-  CROSS_RULES,
-  availableBracketStages,
   getMatchStatus,
   pairingLabel,
+  type Branch,
   type BracketStage,
+  type Category,
   type CrossRule,
+  type CupSide,
   type Match,
   type Team,
   type TeamPair,
-  type TournamentConfig,
   type Zone,
   type ZonePairing,
 } from "@/lib/types";
+import {
+  CUPS,
+  CUP_LABELS,
+  CUP_SLOTS,
+  CUP_SLOT_LABELS,
+  buildCupContext,
+  cupMatchLabel,
+  cupMatches,
+  cupSides,
+  cupSlotCrossRule,
+  cupSlotStage,
+  detectCupSlot,
+  type Cup,
+  type CupSlot,
+} from "@/lib/cup-matches";
+import { IconCup } from "@/components/Icons";
 import { PendingCrossesPanel } from "@/components/admin/PendingCrossesPanel";
 import { MatchProgressStrip } from "@/components/MatchProgressStrip";
 import { computeMatchProgress } from "@/lib/match-progress";
@@ -116,19 +132,27 @@ const emptyForm = {
   source_match_b_id: "",
   cross_rule: "",
   notes: "",
+  cup: "oro" as Cup,
+  cup_slot: "semi1" as CupSlot,
 };
+
+type MatchForm = typeof emptyForm;
+
+function sideOptionLabel(side: CupSide): string {
+  return `${side.label} · ${side.team_name}${
+    side.pair_names ? ` (${side.pair_names})` : ""
+  }`;
+}
 
 export function MatchManager({
   matches,
   teams,
   zones,
-  tournament,
   pairs = [],
 }: {
   matches: Match[];
   teams: Team[];
   zones: Zone[];
-  tournament: TournamentConfig;
   pairs?: TeamPair[];
 }) {
   const [editing, setEditing] = useState<Match | null>(null);
@@ -151,10 +175,10 @@ export function MatchManager({
   );
 
   const teamsInZone = useMemo(() => {
-    const list = form.zone_id
-      ? teams.filter((t) => t.zone_id === form.zone_id)
-      : teams;
-    return [...list].sort((a, b) => a.seed - b.seed || a.name.localeCompare(b.name));
+    if (!form.zone_id) return [];
+    return teams
+      .filter((t) => t.zone_id === form.zone_id)
+      .sort((a, b) => a.seed - b.seed || a.name.localeCompare(b.name));
   }, [teams, form.zone_id]);
 
   const pairingLegend = useMemo(() => {
@@ -219,45 +243,147 @@ export function MatchManager({
   }, [form, matches, editing]);
 
   function setZone(zoneId: string) {
-    const allowed = zoneId
-      ? new Set(teams.filter((t) => t.zone_id === zoneId).map((t) => t.id))
-      : null;
+    const allowed = new Set(
+      teams.filter((t) => zoneId && t.zone_id === zoneId).map((t) => t.id)
+    );
     setForm((prev) => ({
       ...prev,
       zone_id: zoneId,
-      team1_id:
-        allowed && prev.team1_id && !allowed.has(prev.team1_id)
-          ? ""
-          : prev.team1_id,
-      team2_id:
-        allowed && prev.team2_id && !allowed.has(prev.team2_id)
-          ? ""
-          : prev.team2_id,
+      team1_id: allowed.has(prev.team1_id) ? prev.team1_id : "",
+      team2_id: allowed.has(prev.team2_id) ? prev.team2_id : "",
     }));
   }
 
-  const bracketOptions = availableBracketStages(tournament.bracket_start);
+  const cupContextFor = useCallback(
+    (category: string, branch: string) =>
+      buildCupContext({
+        zones,
+        teams,
+        pairs,
+        matches,
+        category: category as Category,
+        branch: branch as Branch,
+      }),
+    [zones, teams, pairs, matches]
+  );
+
+  const cupCtx = useMemo(
+    () => cupContextFor(form.category, form.branch),
+    [cupContextFor, form.category, form.branch]
+  );
+  const cupBracket = cupCtx.brackets[form.cup];
+  const cupTeamSides = useMemo(
+    () => cupSides(cupBracket).filter((s) => s.team_id),
+    [cupBracket]
+  );
+
+  const existingCupMatches = useMemo(
+    () =>
+      cupMatches({
+        matches,
+        ctx: cupCtx,
+        cup: form.cup,
+        category: form.category as Category,
+        branch: form.branch as Branch,
+      }).filter((x) => x.match.id !== editing?.id),
+    [matches, cupCtx, form.cup, form.category, form.branch, editing?.id]
+  );
+
+  const isCupSemi = form.cup_slot === "semi1" || form.cup_slot === "semi2";
+
+  /** Completa etapa, etiqueta, equipos y partidos fuente según copa + cruce. */
+  function withCupSlot(next: MatchForm): MatchForm {
+    const ctx = cupContextFor(next.category, next.branch);
+    const slot = next.cup_slot;
+    const base: MatchForm = {
+      ...next,
+      phase: "llave",
+      zone_id: "",
+      is_bye: false,
+      bracket_stage: cupSlotStage(slot),
+      cross_rule: cupSlotCrossRule(slot) ?? "",
+      label: cupMatchLabel(next.cup, slot),
+    };
+    if (slot === "semi1" || slot === "semi2") {
+      const semi = ctx.brackets[next.cup].semis[slot === "semi1" ? 0 : 1];
+      return {
+        ...base,
+        team1_id: semi.side_a.team_id ?? "",
+        team2_id: semi.side_b.team_id ?? "",
+        source_match_a_id: "",
+        source_match_b_id: "",
+      };
+    }
+    const existing = cupMatches({
+      matches,
+      ctx,
+      cup: next.cup,
+      category: next.category as Category,
+      branch: next.branch as Branch,
+    }).filter((x) => x.match.id !== editing?.id);
+    const semiId = (s: CupSlot) =>
+      existing.find((x) => x.slot === s)?.match.id ?? "";
+    return {
+      ...base,
+      team1_id: "",
+      team2_id: "",
+      source_match_a_id: semiId("semi1"),
+      source_match_b_id: semiId("semi2"),
+    };
+  }
+
+  function updateForm(patch: Partial<MatchForm>) {
+    const next = { ...form, ...patch };
+    const recalcCup =
+      next.phase === "llave" &&
+      ("category" in patch ||
+        "branch" in patch ||
+        "cup" in patch ||
+        "cup_slot" in patch);
+    setForm(recalcCup ? withCupSlot(next) : next);
+  }
+
+  function switchPhase(phase: MatchForm["phase"]) {
+    if (phase === form.phase) return;
+    const cleared: MatchForm = {
+      ...form,
+      phase,
+      bracket_stage: "",
+      cross_rule: "",
+      source_match_a_id: "",
+      source_match_b_id: "",
+      team1_id: "",
+      team2_id: "",
+      zone_id: "",
+      label: "",
+      is_bye: false,
+    };
+    setForm(phase === "llave" ? withCupSlot(cleared) : cleared);
+  }
 
   /**
-   * Partidos fuente filtrados por categoría, rama y (en zona) zona.
-   * En zona de 4, gan vs gan / perd vs perd solo pueden tomar la 1ª ronda
-   * (1vs4, 2vs3): nunca otro cruce derivado (p. ej. Perd vs Perd).
+   * Zona: partidos de la misma zona, categoría y rama. En zona de 4,
+   * gan vs gan / perd vs perd solo pueden tomar la 1ª ronda (1vs4, 2vs3).
+   * Llave: solo las semifinales de la copa elegida.
    */
   const sourceMatchOptions = useMemo(() => {
+    if (form.phase === "llave") {
+      return existingCupMatches
+        .filter((x) => x.slot === "semi1" || x.slot === "semi2")
+        .map((x) => x.match);
+    }
     return matches.filter((m) => {
       if (editing?.id && m.id === editing.id) return false;
+      if (m.phase === "llave") return false;
       if (m.category !== form.category) return false;
       if (m.branch !== form.branch) return false;
-      if (form.phase === "zona") {
-        if (m.phase === "llave") return false;
-        if (form.zone_id && m.zone_id !== form.zone_id) return false;
-        // Solo partidos directos de primera ronda como fuente del cruce
-        if (form.cross_rule && m.cross_rule) return false;
-      }
+      if (form.zone_id && m.zone_id !== form.zone_id) return false;
+      if (form.cross_rule && m.cross_rule) return false;
       return true;
     });
   }, [
     matches,
+    existingCupMatches,
     editing?.id,
     form.category,
     form.branch,
@@ -318,18 +444,20 @@ export function MatchManager({
       const next1 = crossPreview.team1_id ?? "";
       const next2 = crossPreview.team2_id ?? "";
       if (prev.team1_id === next1 && prev.team2_id === next2) return prev;
-      return {
-        ...prev,
-        team1_id: next1,
-        team2_id: next2,
-        is_bye: Boolean(next1) !== Boolean(next2) && prev.phase === "llave",
-      };
+      return { ...prev, team1_id: next1, team2_id: next2 };
     });
   }, [crossPreview]);
 
   function loadEdit(m: Match) {
     setEditing(m);
+    const cupInfo =
+      m.phase === "llave"
+        ? detectCupSlot(m, cupContextFor(m.category, m.branch))
+        : null;
     setForm({
+      cup: cupInfo?.cup ?? "oro",
+      cup_slot:
+        cupInfo?.slot ?? (m.bracket_stage === "final" ? "final" : "semi1"),
       match_date: m.match_date,
       start_time: formatTime(m.start_time),
       duration_minutes: String(m.duration_minutes),
@@ -624,6 +752,35 @@ export function MatchManager({
           </button>
         </div>
 
+        <input type="hidden" name="phase" value={form.phase} />
+        <div
+          className="md:col-span-3 inline-flex w-fit rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-1"
+          role="tablist"
+          aria-label="Tipo de partido"
+        >
+          {(
+            [
+              ["zona", "Zona"],
+              ["llave", "Llave eliminatoria"],
+            ] as const
+          ).map(([value, text]) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={form.phase === value}
+              className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${
+                form.phase === value
+                  ? "bg-[var(--surface)] text-[var(--ink)] shadow-sm"
+                  : "text-[var(--muted)] hover:text-[var(--ink)]"
+              }`}
+              onClick={() => switchPhase(value)}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+
         <div>
           <label className="label">Día</label>
           <input
@@ -663,34 +820,12 @@ export function MatchManager({
         </div>
 
         <div>
-          <label className="label">Tipo de partido</label>
-          <select
-            name="phase"
-            className="input"
-            value={form.phase}
-            onChange={(e) =>
-              setForm({
-                ...form,
-                phase: e.target.value as "zona" | "llave",
-                bracket_stage: e.target.value === "llave" ? form.bracket_stage || tournament.bracket_start : "",
-                cross_rule: "",
-                source_match_a_id: "",
-                source_match_b_id: "",
-                is_bye: false,
-              })
-            }
-          >
-            <option value="zona">Zona (fase de grupos)</option>
-            <option value="llave">Llave (eliminatoria)</option>
-          </select>
-        </div>
-        <div>
           <label className="label">Categoría</label>
           <select
             name="category"
             className="input"
             value={form.category}
-            onChange={(e) => setForm({ ...form, category: e.target.value })}
+            onChange={(e) => updateForm({ category: e.target.value })}
           >
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -705,7 +840,7 @@ export function MatchManager({
             name="branch"
             className="input"
             value={form.branch}
-            onChange={(e) => setForm({ ...form, branch: e.target.value })}
+            onChange={(e) => updateForm({ branch: e.target.value })}
           >
             {BRANCHES.map((b) => (
               <option key={b} value={b}>
@@ -736,33 +871,94 @@ export function MatchManager({
 
         {form.phase === "llave" && (
           <>
-            <input type="hidden" name="zone_id" value={form.zone_id} />
+            <input type="hidden" name="zone_id" value="" />
+            <input type="hidden" name="bracket_stage" value={form.bracket_stage} />
+            <input type="hidden" name="cross_rule" value={form.cross_rule} />
             <div>
-              <label className="label">Etapa de llave</label>
+              <label className="label">Cruce</label>
               <select
-                name="bracket_stage"
                 className="input"
-                value={form.bracket_stage}
+                value={form.cup_slot}
                 onChange={(e) =>
-                  setForm({
-                    ...form,
-                    bracket_stage: e.target.value as BracketStage | "",
-                  })
+                  updateForm({ cup_slot: e.target.value as CupSlot })
                 }
-                required
               >
-                <option value="">Elegí etapa</option>
-                {bracketOptions.map((s) => (
+                {CUP_SLOTS.map((s) => (
                   <option key={s} value={s}>
-                    {BRACKET_STAGE_LABELS[s]}
+                    {CUP_SLOT_LABELS[s]}
                   </option>
                 ))}
               </select>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                El torneo arranca en{" "}
-                {BRACKET_STAGE_LABELS[tournament.bracket_start]} (configurable
-                en Puntuación / Torneo).
+            </div>
+
+            <div className="md:col-span-3 space-y-3 rounded-xl border border-dashed border-[var(--jr-blue)]/30 bg-[var(--jr-blue-soft)] p-4">
+              <div className="flex flex-wrap gap-2">
+                {CUPS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`inline-flex items-center gap-1.5 text-sm ${
+                      form.cup === c ? "btn-primary" : "btn-secondary"
+                    }`}
+                    aria-pressed={form.cup === c}
+                    onClick={() => updateForm({ cup: c })}
+                  >
+                    <IconCup
+                      variant={c === "oro" ? "gold" : "silver"}
+                      className="h-4 w-4"
+                    />
+                    {CUP_LABELS[c]}
+                  </button>
+                ))}
+              </div>
+
+              <p className="text-xs text-[var(--muted)]">
+                {form.cup === "oro"
+                  ? "Juegan 1º y 2º de cada zona. Semis y final a 9 games, perdedores a 6."
+                  : "Juegan 3º y 4º de cada zona. Todo a 6 games."}
               </p>
+
+              {!cupCtx.ready ? (
+                <p className="text-sm text-[var(--jr-red)]">
+                  Hacen falta dos zonas configuradas para armar las copas.
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {cupBracket.semis.map((semi, i) => {
+                    const slot: CupSlot = i === 0 ? "semi1" : "semi2";
+                    const created = existingCupMatches.some(
+                      (x) => x.slot === slot
+                    );
+                    return (
+                      <div
+                        key={semi.id}
+                        className={`rounded-lg border bg-[var(--surface)] px-3 py-2 text-sm ${
+                          form.cup_slot === slot
+                            ? "border-[var(--jr-blue)]"
+                            : "border-[var(--line)]"
+                        }`}
+                      >
+                        <p className="text-xs font-medium text-[var(--muted)]">
+                          {semi.label}
+                          {created ? " · ya creada" : ""}
+                        </p>
+                        <p className="mt-0.5 text-[var(--ink)]">
+                          {semi.side_a.team_name ?? semi.side_a.label}{" "}
+                          <span className="text-[var(--muted)]">vs</span>{" "}
+                          {semi.side_b.team_name ?? semi.side_b.label}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {cupCtx.ready && cupTeamSides.length < 4 && (
+                <p className="text-xs text-[var(--warn)]">
+                  Faltan resultados de zona en {form.category} · {form.branch}:
+                  todavía no están definidos los 4 clasificados a esta copa.
+                </p>
+              )}
             </div>
           </>
         )}
@@ -821,63 +1017,61 @@ export function MatchManager({
           </div>
         )}
 
-        <div>
-          <label className="label">Equipo 1</label>
-          <select
-            name="team1_id"
-            className="input"
-            value={form.team1_id}
-            onChange={(e) => setForm({ ...form, team1_id: e.target.value })}
-          >
-            <option value="">
-              {form.phase === "zona" && form.zone_id
+        {(["team1_id", "team2_id"] as const).map((field, i) => {
+          const fromCross = form.phase === "llave" && !isCupSemi;
+          const placeholder =
+            form.phase === "zona"
+              ? form.zone_id
                 ? "Elegí un equipo de la zona"
-                : "Por definir / bye"}
-            </option>
-            {(form.phase === "zona" ? teamsInZone : teams).map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.seed} {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="label">Equipo 2</label>
-          <select
-            name="team2_id"
-            className="input"
-            value={form.team2_id}
-            disabled={form.is_bye}
-            onChange={(e) => setForm({ ...form, team2_id: e.target.value })}
-          >
-            <option value="">
-              {form.is_bye
-                ? "BYE (pasa directo)"
-                : form.phase === "zona" && form.zone_id
-                  ? "Elegí un equipo de la zona"
-                  : "Por definir"}
-            </option>
-            {(form.phase === "zona" ? teamsInZone : teams).map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.seed} {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="label">Etiqueta</label>
-          <input
-            name="label"
-            className="input"
-            placeholder={
-              form.phase === "zona"
-                ? "1 vs 4, Gan vs Gan…"
-                : "Cuartos 1, Semi A…"
-            }
-            value={form.label}
-            onChange={(e) => setForm({ ...form, label: e.target.value })}
-          />
-        </div>
+                : "Elegí zona primero"
+              : fromCross
+                ? `${form.cup_slot === "final" ? "Ganador" : "Perdedor"} Semifinal ${i + 1}`
+                : "Elegí un clasificado";
+          return (
+            <div key={field}>
+              <label className="label">Equipo {i + 1}</label>
+              <select
+                name={field}
+                className="input"
+                value={fromCross ? "" : form[field]}
+                disabled={
+                  fromCross || (form.phase === "zona" && !form.zone_id)
+                }
+                onChange={(e) =>
+                  setForm({ ...form, [field]: e.target.value })
+                }
+              >
+                <option value="">{placeholder}</option>
+                {form.phase === "zona"
+                  ? teamsInZone.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        #{t.seed} {t.name}
+                      </option>
+                    ))
+                  : cupTeamSides.map((s) => (
+                      <option key={s.team_id} value={s.team_id ?? ""}>
+                        {sideOptionLabel(s)}
+                      </option>
+                    ))}
+              </select>
+            </div>
+          );
+        })}
+
+        {form.phase === "zona" ? (
+          <div>
+            <label className="label">Etiqueta</label>
+            <input
+              name="label"
+              className="input"
+              placeholder="1 vs 4, Gan vs Gan…"
+              value={form.label}
+              onChange={(e) => setForm({ ...form, label: e.target.value })}
+            />
+          </div>
+        ) : (
+          <input type="hidden" name="label" value={form.label} />
+        )}
 
         {form.phase === "zona" && selectedZone?.slot_count === 4 && (
           <div className="md:col-span-3 rounded-xl border border-dashed border-[var(--line)] p-4">
@@ -976,101 +1170,59 @@ export function MatchManager({
           </>
         )}
 
-        {form.phase === "llave" && (
-          <div className="md:col-span-3 rounded-xl border border-dashed border-[var(--jr-blue)]/30 bg-[var(--jr-blue-soft)] p-4">
+        {form.phase === "llave" && isCupSemi && (
+          <>
+            <input type="hidden" name="source_match_a_id" value="" />
+            <input type="hidden" name="source_match_b_id" value="" />
+          </>
+        )}
+
+        {form.phase === "llave" && !isCupSemi && (
+          <div className="md:col-span-3 rounded-xl border border-dashed border-[var(--line)] p-4">
             <p className="mb-1 text-sm font-semibold text-[var(--ink)]">
-              Llave eliminatoria
+              {form.cup_slot === "final"
+                ? "Ganador Semifinal 1 vs Ganador Semifinal 2"
+                : "Perdedor Semifinal 1 vs Perdedor Semifinal 2"}
             </p>
             <p className="mb-3 text-xs text-[var(--muted)]">
-              Octavos / cuartos / semi / final. Si falta un rival, marcá BYE y el
-              equipo pasa directo.
+              Solo aparecen las semifinales de la {CUP_LABELS[form.cup]} en{" "}
+              {form.category} · {form.branch}. Los equipos se completan solos
+              cuando se cargan los resultados.
             </p>
-            <label className="mb-4 flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                name="is_bye"
-                value="true"
-                checked={form.is_bye}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    is_bye: e.target.checked,
-                    team2_id: e.target.checked ? "" : form.team2_id,
-                    label: e.target.checked ? form.label || "BYE" : form.label,
-                  })
-                }
-              />
-              BYE — un solo equipo avanza (llave vacía)
-            </label>
-            <div className="grid gap-4 md:grid-cols-3">
-              <div>
-                <label className="label">Cruce automático</label>
-                <select
-                  name="cross_rule"
-                  className="input"
-                  value={form.cross_rule}
-                  onChange={(e) =>
-                    setForm({ ...form, cross_rule: e.target.value })
-                  }
-                >
-                  <option value="">Sin cruce (elegir equipos a mano)</option>
-                  {CROSS_RULES.map((r) => (
-                    <option key={r} value={r}>
-                      {r === "ganadores"
-                        ? "Ganador A vs Ganador B"
-                        : "Perdedor A vs Perdedor B"}
-                    </option>
-                  ))}
-                </select>
+            {sourceMatchOptions.length === 0 ? (
+              <p className="text-sm text-[var(--warn)]">
+                Creá antes las dos semifinales de esta copa.
+              </p>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {(
+                  [
+                    ["source_match_a_id", "Semifinal 1"],
+                    ["source_match_b_id", "Semifinal 2"],
+                  ] as const
+                ).map(([field, text]) => (
+                  <div key={field}>
+                    <label className="label">{text}</label>
+                    <select
+                      name={field}
+                      className="input"
+                      value={form[field]}
+                      required
+                      onChange={(e) =>
+                        setForm({ ...form, [field]: e.target.value })
+                      }
+                    >
+                      <option value="">—</option>
+                      {sourceMatchOptions.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {formatMatchOption(m)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
               </div>
-              <div>
-                <label className="label">Partido fuente A</label>
-                <select
-                  name="source_match_a_id"
-                  className="input"
-                  value={form.source_match_a_id}
-                  onChange={(e) =>
-                    setForm({ ...form, source_match_a_id: e.target.value })
-                  }
-                >
-                  <option value="">—</option>
-                  {sourceMatchOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.phase === "llave" && m.bracket_stage
-                        ? `${BRACKET_STAGE_LABELS[m.bracket_stage]} · `
-                        : "Zona · "}
-                      {formatMatchOption(m)}
-                    </option>
-                  ))}
-                </select>
-                {sourceMatchOptions.length === 0 && (
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    No hay partidos de {form.category} · {form.branch}.
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className="label">Partido fuente B</label>
-                <select
-                  name="source_match_b_id"
-                  className="input"
-                  value={form.source_match_b_id}
-                  onChange={(e) =>
-                    setForm({ ...form, source_match_b_id: e.target.value })
-                  }
-                >
-                  <option value="">—</option>
-                  {sourceMatchOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.phase === "llave" && m.bracket_stage
-                        ? `${BRACKET_STAGE_LABELS[m.bracket_stage]} · `
-                        : "Zona · "}
-                      {formatMatchOption(m)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            )}
           </div>
         )}
 
